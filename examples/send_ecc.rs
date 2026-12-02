@@ -1,6 +1,6 @@
 use near_jsonrpc_client::{JsonRpcClient, methods};
 use near_jsonrpc_primitives::types::transactions::{
-    RpcSendExternalCallRequest, RpcTransactionError, TransactionInfo,
+    RpcSendExternalCallRequest, RpcTransactionError, TimeoutErrorCause, TransactionInfo,
 };
 use near_primitives::transaction::EccTransaction;
 use near_primitives::types::AccountId;
@@ -27,7 +27,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wait_until: TxExecutionStatus = serde_json::from_value(serde_json::json!(wait_until_str))?;
 
     let external_call = EccTransaction::new(contract_id.clone(), payload);
-    let tx_hash = external_call.get_hash();
 
     let request = RpcSendExternalCallRequest {
         external_call,
@@ -38,10 +37,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let response = match client.call(request).await {
         Ok(response) => response,
         Err(err) => {
-            match err.handler_error() {
-                Some(RpcTransactionError::TimeoutError(_)) => {}
+            // Unlike a signed transaction's hash, the id of an external call can't be computed
+            // up front: it's derived from the height of the block that includes the call. So we
+            // can only keep polling if the node has observed the call and told us its id.
+            let tx_hash = match err.handler_error() {
+                Some(RpcTransactionError::TimeoutError(Some(TimeoutErrorCause::Pending {
+                    status,
+                }))) => match status.final_execution_outcome.clone() {
+                    Some(outcome) => outcome.into_outcome().transaction_outcome.id,
+                    None => Err("timed out before the external call got an id")?,
+                },
+                Some(RpcTransactionError::TimeoutError(_)) => {
+                    Err("timed out before the external call was observed on chain")?
+                }
                 _ => Err(err)?,
-            }
+            };
+
             loop {
                 let response = client
                     .call(methods::tx::RpcTransactionStatusRequest {
