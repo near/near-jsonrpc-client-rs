@@ -51,7 +51,7 @@
 //! });
 //!
 //! let request = methods::send_tx::RpcSendTransactionRequest {
-//!     signed_transaction: transaction.sign(&signer).into(),
+//!     signed_transaction: transaction.sign(&signer),
 //!     wait_until: TxExecutionStatus::IncludedFinal,
 //! };
 //! # Ok(())
