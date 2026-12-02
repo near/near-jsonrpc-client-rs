@@ -72,9 +72,7 @@ impl From<RpcBroadcastTxCommitRequest>
 {
     fn from(this: RpcBroadcastTxCommitRequest) -> Self {
         Self {
-            transaction: near_primitives::transaction::TransactionEnvelope::Signed(
-                this.signed_transaction,
-            ),
+            signed_transaction: this.signed_transaction,
             wait_until: near_primitives::views::TxExecutionStatus::default(),
         }
     }

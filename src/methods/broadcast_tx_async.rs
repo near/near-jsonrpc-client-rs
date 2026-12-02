@@ -70,9 +70,7 @@ impl From<RpcBroadcastTxAsyncRequest>
 {
     fn from(this: RpcBroadcastTxAsyncRequest) -> Self {
         Self {
-            transaction: near_primitives::transaction::TransactionEnvelope::Signed(
-                this.signed_transaction,
-            ),
+            signed_transaction: this.signed_transaction,
             wait_until: near_primitives::views::TxExecutionStatus::None,
         }
     }

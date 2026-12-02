@@ -86,6 +86,7 @@ pub mod light_client_proof;
 pub mod network_info;
 pub mod next_light_client_block;
 pub mod query;
+pub mod send_ecc;
 pub mod send_tx;
 pub mod status;
 pub mod tx;
