@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.23.1](https://github.com/near/near-jsonrpc-client-rs/compare/v0.23.0...v0.23.1) - 2026-12-03
+## [0.24.0-rc.1](https://github.com/near/near-jsonrpc-client-rs/compare/v0.23.0...v0.24.0-rc.1) - 2026-12-03
 
 ### Other
 
