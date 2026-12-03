@@ -86,6 +86,7 @@ pub mod light_client_proof;
 pub mod network_info;
 pub mod next_light_client_block;
 pub mod query;
+pub mod send_ecc;
 pub mod send_tx;
 pub mod status;
 pub mod tx;
@@ -186,6 +187,12 @@ mod common {
 
     pub fn serialize_signed_transaction(
         tx: &near_primitives::transaction::SignedTransaction,
+    ) -> Result<String, io::Error> {
+        Ok(near_primitives::serialize::to_base64(&borsh::to_vec(&tx)?))
+    }
+
+    pub fn serialize_ecc_transaction(
+        tx: &near_primitives::transaction::EccTransaction,
     ) -> Result<String, io::Error> {
         Ok(near_primitives::serialize::to_base64(&borsh::to_vec(&tx)?))
     }

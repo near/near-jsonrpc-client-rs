@@ -63,7 +63,6 @@ pub use near_jsonrpc_primitives::types::transactions::{
 };
 
 pub use near_jsonrpc_primitives::types::transactions::RpcTransactionError;
-pub use near_primitives::transaction::SignedTransaction;
 
 impl RpcMethod for RpcSendTransactionRequest {
     type Response = RpcTransactionResponse;
@@ -75,8 +74,8 @@ impl RpcMethod for RpcSendTransactionRequest {
 
     fn params(&self) -> Result<serde_json::Value, io::Error> {
         Ok(json!({
-                "signed_tx_base64": common::serialize_signed_transaction(&self.signed_transaction)?,
-                "wait_until": self.wait_until
+            "signed_tx_base64": common::serialize_signed_transaction(&self.signed_transaction)?,
+            "wait_until": self.wait_until
         }))
     }
 }
