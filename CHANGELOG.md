@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.1](https://github.com/near/near-jsonrpc-client-rs/compare/v0.23.0...v0.23.1) - 2026-12-03
+
+### Other
+
+- update to 2.15 branch cut ([#206](https://github.com/near/near-jsonrpc-client-rs/pull/206))
+
 ## [0.23.0](https://github.com/near/near-jsonrpc-client-rs/compare/v0.22.0...v0.23.0) - 2026-10-26
 
 ### Fixed
