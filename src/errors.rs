@@ -110,6 +110,84 @@ pub enum JsonRpcError<E> {
     ServerError(JsonRpcServerError<E>),
 }
 
+/// A typed RPC error with optional details from the HTTP response.
+#[derive(Debug, Error)]
+#[error("{error}")]
+pub struct JsonRpcErrorWithHttpDetails<E> {
+    /// The same error that [`crate::JsonRpcClient::call`] returns.
+    #[source]
+    pub error: JsonRpcError<E>,
+    /// Present only when the server returned a non-200 HTTP status.
+    pub response: Option<Box<HttpErrorResponse>>,
+}
+
+impl<E> From<JsonRpcError<E>> for JsonRpcErrorWithHttpDetails<E> {
+    fn from(error: JsonRpcError<E>) -> Self {
+        Self {
+            error,
+            response: None,
+        }
+    }
+}
+
+/// Details of a non-200 HTTP response. Headers and body may contain sensitive data.
+pub struct HttpErrorResponse {
+    /// Original HTTP status, including codes without a dedicated RPC error.
+    pub status: reqwest::StatusCode,
+    /// All response headers, including repeated values.
+    pub headers: reqwest::header::HeaderMap,
+    /// The first 64 KiB of the body, without assuming a text encoding or JSON.
+    pub body: Vec<u8>,
+    /// Whether the body exceeded the size limit.
+    pub truncated: bool,
+    /// Set if the stream failed before we finished reading it.
+    pub body_error: Option<reqwest::Error>,
+}
+
+impl std::fmt::Debug for HttpErrorResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpErrorResponse")
+            .field("status", &self.status)
+            .field("body_len", &self.body.len())
+            .field("truncated", &self.truncated)
+            .field("body_error", &self.body_error)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HttpErrorResponse {
+    pub(crate) async fn read(mut response: reqwest::Response) -> Self {
+        const LIMIT: usize = 64 * 1024;
+        let mut details = Self {
+            status: response.status(),
+            headers: std::mem::take(response.headers_mut()),
+            body: Vec::new(),
+            truncated: false,
+            body_error: None,
+        };
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    let remaining = LIMIT - details.body.len();
+                    details
+                        .body
+                        .extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+                    if chunk.len() > remaining {
+                        details.truncated = true;
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    details.body_error = Some(error);
+                    break;
+                }
+            }
+        }
+        details
+    }
+}
+
 impl<E> JsonRpcError<E> {
     pub fn handler_error(&self) -> Option<&E> {
         if let Self::ServerError(JsonRpcServerError::HandlerError(err)) = self {
