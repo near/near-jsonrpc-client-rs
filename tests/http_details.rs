@@ -115,7 +115,7 @@ async fn only_bodies_over_the_limit_are_truncated() {
 }
 
 #[tokio::test]
-async fn interrupted_body_preserves_status_and_headers() {
+async fn interrupted_body_preserves_status_headers_and_received_bytes() {
     let failure = server(503, "Retry-After: 5\r\n", b"partial", 100)
         .call_with_http_details(RpcStatusRequest)
         .await
@@ -123,6 +123,7 @@ async fn interrupted_body_preserves_status_and_headers() {
     let response = failure.response.unwrap();
     assert_eq!(response.status, 503);
     assert_eq!(response.headers["retry-after"], "5");
+    assert_eq!(response.body, b"partial");
     assert!(response.body_error.is_some());
     assert!(!response.truncated);
 }
