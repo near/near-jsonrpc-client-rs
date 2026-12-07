@@ -8,7 +8,7 @@
 //!
 //! ```no_run
 //! use near_jsonrpc_client::{methods, JsonRpcClient};
-//! use near_primitives::{state_record::StateRecord, account, types::AccountId, hash::CryptoHash};
+//! use near_primitives::{state_record::StateRecord, account, types::{AccountId, Balance}};
 //!
 //! # #[tokio::main]
 //! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -18,7 +18,12 @@
 //!     records: vec![
 //!         StateRecord::Account {
 //!             account_id: "fido.testnet".parse::<AccountId>()?,
-//!             account: account::Account::new(179, 0, CryptoHash::default(), 264)
+//!             account: account::Account::new(
+//!                 Balance::from_yoctonear(179),
+//!                 Balance::ZERO,
+//!                 account::AccountContract::None,
+//!                 264,
+//!             )
 //!          }
 //!     ],
 //! };

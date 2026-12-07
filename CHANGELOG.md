@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0](https://github.com/near/near-jsonrpc-client-rs/compare/v0.23.0...v0.24.0) - 2026-12-07
+
+### Other
+
+- update to 2.15 branch cut ([#206](https://github.com/near/near-jsonrpc-client-rs/pull/206))
+- update to nearcore 0.39.0 ([#209](https://github.com/near/near-jsonrpc-client-rs/pull/209))
+
 ## [0.24.0-rc.1](https://github.com/near/near-jsonrpc-client-rs/compare/v0.23.0...v0.24.0-rc.1) - 2026-12-03
 
 ### Other
