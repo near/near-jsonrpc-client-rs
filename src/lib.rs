@@ -136,6 +136,25 @@ pub struct JsonRpcClient {
 
 pub type MethodCallResult<T, E> = Result<T, JsonRpcError<E>>;
 
+fn http_status_error<E>(status: reqwest::StatusCode) -> Option<JsonRpcError<E>> {
+    use JsonRpcServerError::ResponseStatusError;
+    use JsonRpcServerResponseStatusError::*;
+    use reqwest::StatusCode;
+
+    Some(JsonRpcError::ServerError(match status {
+        StatusCode::OK => return None,
+        StatusCode::UNAUTHORIZED => ResponseStatusError(Unauthorized),
+        StatusCode::TOO_MANY_REQUESTS => ResponseStatusError(TooManyRequests),
+        StatusCode::BAD_REQUEST => ResponseStatusError(BadRequest),
+        StatusCode::INTERNAL_SERVER_ERROR => JsonRpcServerError::InternalError {
+            info: Some(String::from("Internal server error")),
+        },
+        StatusCode::SERVICE_UNAVAILABLE => ResponseStatusError(ServiceUnavailable),
+        StatusCode::REQUEST_TIMEOUT => ResponseStatusError(TimeoutError),
+        status => ResponseStatusError(Unexpected { status }),
+    }))
+}
+
 impl JsonRpcClient {
     /// Connect to a JSON RPC server using the default connector.
     ///
@@ -194,6 +213,60 @@ impl JsonRpcClient {
     where
         M: methods::RpcMethod,
     {
+        let response = self.send(method).await?;
+        if let Some(error) = http_status_error(response.status()) {
+            return Err(error);
+        }
+        Self::parse_response::<M>(response).await
+    }
+
+    /// Like [`call`](Self::call), but retain HTTP details for non-200 responses.
+    ///
+    /// The original typed error is always available in [`JsonRpcErrorWithHttpDetails::error`].
+    /// Only this method reads the error response body, up to 64 KiB. A failed
+    /// read preserves the status, headers and any bytes already received.
+    ///
+    /// ```no_run
+    /// use near_jsonrpc_client::{JsonRpcClient, methods};
+    /// use near_jsonrpc_client::errors::{
+    ///     JsonRpcError, JsonRpcServerError, JsonRpcServerResponseStatusError,
+    /// };
+    ///
+    /// # async fn example(client: JsonRpcClient) {
+    /// if let Err(failure) = client.call_with_http_details(methods::status::RpcStatusRequest).await {
+    ///     if let JsonRpcError::ServerError(JsonRpcServerError::ResponseStatusError(
+    ///         JsonRpcServerResponseStatusError::TooManyRequests,
+    ///     )) = failure.error {
+    ///         if let Some(delay) = failure.response.as_ref().and_then(|r| r.headers.get("retry-after")) {
+    ///             println!("Retry-After: {delay:?}");
+    ///         }
+    ///     }
+    /// }
+    /// # }
+    /// ```
+    pub async fn call_with_http_details<M>(
+        &self,
+        method: M,
+    ) -> Result<M::Response, JsonRpcErrorWithHttpDetails<M::Error>>
+    where
+        M: methods::RpcMethod,
+    {
+        let response = self.send(method).await?;
+        if let Some(error) = http_status_error(response.status()) {
+            return Err(JsonRpcErrorWithHttpDetails {
+                error,
+                response: Some(Box::new(HttpErrorResponse::read(response).await)),
+            });
+        }
+        Self::parse_response::<M>(response)
+            .await
+            .map_err(Into::into)
+    }
+
+    async fn send<M>(&self, method: M) -> MethodCallResult<reqwest::Response, M::Error>
+    where
+        M: methods::RpcMethod,
+    {
         let request_payload = methods::to_json(&method).map_err(|err| {
             JsonRpcError::TransportError(RpcTransportError::SendError(
                 JsonRpcTransportSendError::PayloadSerializeError(err),
@@ -222,42 +295,15 @@ impl JsonRpcClient {
             ))
         })?;
         log::debug!("response headers: {:#?}", response.headers());
-        match response.status() {
-            reqwest::StatusCode::OK => {}
-            non_ok_status => {
-                return Err(JsonRpcError::ServerError(match non_ok_status {
-                    reqwest::StatusCode::UNAUTHORIZED => JsonRpcServerError::ResponseStatusError(
-                        JsonRpcServerResponseStatusError::Unauthorized,
-                    ),
-                    reqwest::StatusCode::TOO_MANY_REQUESTS => {
-                        JsonRpcServerError::ResponseStatusError(
-                            JsonRpcServerResponseStatusError::TooManyRequests,
-                        )
-                    }
-                    reqwest::StatusCode::BAD_REQUEST => JsonRpcServerError::ResponseStatusError(
-                        JsonRpcServerResponseStatusError::BadRequest,
-                    ),
-                    reqwest::StatusCode::INTERNAL_SERVER_ERROR => {
-                        JsonRpcServerError::InternalError {
-                            info: Some(String::from("Internal server error")),
-                        }
-                    }
-                    reqwest::StatusCode::SERVICE_UNAVAILABLE => {
-                        JsonRpcServerError::ResponseStatusError(
-                            JsonRpcServerResponseStatusError::ServiceUnavailable,
-                        )
-                    }
-                    reqwest::StatusCode::REQUEST_TIMEOUT => {
-                        JsonRpcServerError::ResponseStatusError(
-                            JsonRpcServerResponseStatusError::TimeoutError,
-                        )
-                    }
-                    unexpected => JsonRpcServerError::ResponseStatusError(
-                        JsonRpcServerResponseStatusError::Unexpected { status: unexpected },
-                    ),
-                }));
-            }
-        }
+        Ok(response)
+    }
+
+    async fn parse_response<M>(
+        response: reqwest::Response,
+    ) -> MethodCallResult<M::Response, M::Error>
+    where
+        M: methods::RpcMethod,
+    {
         let response_payload = response.bytes().await.map_err(|err| {
             JsonRpcError::TransportError(RpcTransportError::RecvError(
                 JsonRpcTransportRecvError::PayloadRecvError(err),
