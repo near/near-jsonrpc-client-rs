@@ -478,10 +478,11 @@ mod tests {
         let tx_error = client
             .call(methods::any::<methods::tx::RpcTransactionStatusRequest>(
                 "tx",
-                serde_json::json!([
-                    "9FtHUFBQsZ2MG77K3x3MJ9wjX3UT8zE1TczCrhZEcG8D",
-                    "youser.near",
-                ]),
+                serde_json::json!({
+                    "tx_hash": "9FtHUFBQsZ2MG77K3x3MJ9wjX3UT8zE1TczCrhZEcG8D",
+                    "sender_account_id": "youser.near",
+                    "wait_until": "NONE",
+                }),
             ))
             .await
             .expect_err("request must not succeed");
@@ -540,10 +541,11 @@ mod tests {
             .call(
                 methods::any::<Result<serde_json::Value, serde_json::Value>>(
                     "tx",
-                    serde_json::json!([
-                        "9FtHUFBQsZ2MG77K3x3MJ9wjX3UT8zE1TczCrhZEcG8D",
-                        "youser.near",
-                    ]),
+                    serde_json::json!({
+                        "tx_hash": "9FtHUFBQsZ2MG77K3x3MJ9wjX3UT8zE1TczCrhZEcG8D",
+                        "sender_account_id": "youser.near",
+                        "wait_until": "NONE",
+                    }),
                 ),
             )
             .await
