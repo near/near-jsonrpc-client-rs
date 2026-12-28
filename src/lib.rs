@@ -136,6 +136,38 @@ pub struct JsonRpcClient {
 
 pub type MethodCallResult<T, E> = Result<T, JsonRpcError<E>>;
 
+/// The error a node sent along with a non-200 status, if the client can decode it.
+///
+/// nearcore puts the JSON-RPC error in the body of its 400, 408, 422 and 500 responses.
+/// `None` means the status is all there is to report.
+async fn node_error<E: methods::RpcHandlerError>(
+    response: reqwest::Response,
+) -> Option<JsonRpcError<E>> {
+    use near_jsonrpc_primitives::message::{self, Message};
+    use reqwest::StatusCode;
+
+    if !matches!(
+        response.status(),
+        StatusCode::BAD_REQUEST
+            | StatusCode::REQUEST_TIMEOUT
+            | StatusCode::UNPROCESSABLE_ENTITY
+            | StatusCode::INTERNAL_SERVER_ERROR
+    ) {
+        return None;
+    }
+    let payload = response.bytes().await.ok()?;
+    let Ok(Message::Response(response)) = message::from_slice(&payload) else {
+        return None;
+    };
+    let error = response.result.err()?;
+    // Without `name` and `cause` the body says no more than the status does.
+    error.error_struct.as_ref()?;
+    match JsonRpcError::from(error) {
+        error @ JsonRpcError::ServerError(_) => Some(error),
+        JsonRpcError::TransportError(_) => None,
+    }
+}
+
 impl JsonRpcClient {
     /// Connect to a JSON RPC server using the default connector.
     ///
@@ -225,6 +257,9 @@ impl JsonRpcClient {
         match response.status() {
             reqwest::StatusCode::OK => {}
             non_ok_status => {
+                if let Some(err) = node_error(response).await {
+                    return Err(err);
+                }
                 return Err(JsonRpcError::ServerError(match non_ok_status {
                     reqwest::StatusCode::UNAUTHORIZED => JsonRpcServerError::ResponseStatusError(
                         JsonRpcServerResponseStatusError::Unauthorized,
@@ -426,7 +461,167 @@ impl AsUrl for reqwest::Url {}
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    use crate::errors::{
+        JsonRpcError, JsonRpcServerError, JsonRpcServerResponseStatusError as StatusError,
+    };
     use crate::{JsonRpcClient, methods};
+
+    /// The error `call` returns when a local server answers with `status` and `body`.
+    async fn error_for<M: methods::RpcMethod>(
+        status: u16,
+        body: impl ToString,
+        method: M,
+    ) -> JsonRpcError<M::Error> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let body = body.to_string();
+        std::thread::spawn(move || {
+            let mut request = BufReader::new(listener.accept().unwrap().0);
+            let (mut line, mut length) = (String::new(), 0);
+            while line != "\r\n" {
+                line.clear();
+                request.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            request.read_exact(&mut vec![0; length]).unwrap();
+            write!(
+                request.get_mut(),
+                "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len(),
+            )
+            .unwrap();
+        });
+        match JsonRpcClient::connect(address).call(method).await {
+            Err(error) => error,
+            Ok(_) => panic!("status {status} must be an error"),
+        }
+    }
+
+    /// The body nearcore sends for a failed request.
+    fn error_body(name: &str, cause: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": "1",
+            "error": { "name": name, "cause": cause, "code": -32000, "message": "Server error" },
+        })
+    }
+
+    fn tx_request() -> methods::tx::RpcTransactionStatusRequest {
+        methods::tx::RpcTransactionStatusRequest {
+            transaction_info: methods::tx::TransactionInfo::TransactionId {
+                tx_hash: Default::default(),
+                sender_account_id: "sender.near".parse().unwrap(),
+            },
+            wait_until: Default::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn timeout_status_keeps_handler_error() {
+        let cause =
+            serde_json::json!({ "name": "TIMEOUT_ERROR", "info": { "cause": "NOT_OBSERVED" } });
+
+        let error = error_for(408, error_body("HANDLER_ERROR", cause), tx_request()).await;
+
+        assert!(
+            matches!(
+                error.handler_error(),
+                Some(methods::tx::RpcTransactionError::TimeoutError(Some(
+                    methods::tx_status::TimeoutErrorCause::NotObserved
+                )))
+            ),
+            "unexpected: {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn unprocessable_status_keeps_handler_error() {
+        let cause = serde_json::json!({ "name": "UNKNOWN_BLOCK", "info": {} });
+        let request = methods::block::RpcBlockRequest {
+            block_reference: near_primitives::types::BlockId::Height(1).into(),
+        };
+
+        let error = error_for(422, error_body("HANDLER_ERROR", cause), request).await;
+
+        assert!(
+            matches!(
+                error.handler_error(),
+                Some(methods::block::RpcBlockError::UnknownBlock { .. })
+            ),
+            "unexpected: {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn bad_request_status_keeps_validation_error() {
+        let cause =
+            serde_json::json!({ "name": "PARSE_ERROR", "info": { "error_message": "bad args" } });
+
+        let body = error_body("REQUEST_VALIDATION_ERROR", cause);
+        let error = error_for(400, body, tx_request()).await;
+
+        assert!(
+            matches!(
+                error,
+                JsonRpcError::ServerError(JsonRpcServerError::RequestValidationError(_))
+            ),
+            "unexpected: {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn internal_error_status_keeps_node_message() {
+        let cause =
+            serde_json::json!({ "name": "INTERNAL_ERROR", "info": { "error_message": "boom" } });
+
+        let error = error_for(500, error_body("INTERNAL_ERROR", cause), tx_request()).await;
+
+        assert!(
+            matches!(
+                &error,
+                JsonRpcError::ServerError(JsonRpcServerError::InternalError { info: Some(info) })
+                if info == "boom"
+            ),
+            "unexpected: {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn status_is_reported_without_a_usable_node_error() {
+        let timeout = serde_json::json!({ "name": "TIMEOUT_ERROR" });
+        let unknown = serde_json::json!({ "name": "NO_SUCH_ERROR" });
+        let nameless = r#"{"jsonrpc":"2.0","id":"1","error":{"code":-32000,"message":"x"}}"#;
+
+        for (status, body) in [
+            (408, "<html>gateway timeout</html>".to_string()),
+            (408, error_body("HANDLER_ERROR", unknown).to_string()),
+            (429, error_body("HANDLER_ERROR", timeout).to_string()),
+            (500, nameless.to_string()),
+        ] {
+            let error = error_for(status, &body, tx_request()).await;
+
+            let JsonRpcError::ServerError(server_error) = &error else {
+                panic!("status {status}, body {body}: {error:?}");
+            };
+            assert!(
+                matches!(
+                    (status, server_error),
+                    (
+                        408,
+                        JsonRpcServerError::ResponseStatusError(StatusError::TimeoutError)
+                    ) | (
+                        429,
+                        JsonRpcServerError::ResponseStatusError(StatusError::TooManyRequests)
+                    ) | (500, JsonRpcServerError::InternalError { .. })
+                ),
+                "status {status}, body {body}: {error:?}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn chk_status_testnet() {
