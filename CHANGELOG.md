@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.1](https://github.com/near/near-jsonrpc-client-rs/compare/v0.24.0...v0.24.1) - 2026-12-28
+
+### Fixed
+
+- return the node's error for 400, 408, 422 and 500 responses ([#211](https://github.com/near/near-jsonrpc-client-rs/pull/211))
+
 ## [0.24.0](https://github.com/near/near-jsonrpc-client-rs/compare/v0.23.0...v0.24.0) - 2026-12-07
 
 ### Other
